@@ -1,0 +1,161 @@
+# Music Sync (hiby-sync)
+
+A small desktop app for Windows and Linux that copies a YouTube Music
+playlist, downloaded by [Pinchflat-NGX](https://github.com/TheBadFella/Pinchflat-NGX),
+onto a **HiBy R1** (or any music player that shows up as a USB drive).
+
+```
+YouTube Music playlist ──► Pinchflat-NGX ──► playlist folder ──► Music Sync ──► HiBy R1
+   (she adds songs)        (downloads)       (share or API)     (one button)    (SD card)
+```
+
+Day to day: plug in the HiBy, open **Music Sync**, press **Sync my music**.
+She sees which songs are new and which are about to be removed, and can
+choose to keep the removed ones. When it says *"You can unplug your HiBy now"*,
+she's done.
+
+## How it works
+
+- **Sources.** Either:
+  - **Folder or network share.** Any path: a mounted SMB/NFS share
+    (`\\nas\media\playlist`, `/mnt/media/playlist`), a Syncthing folder, or a local
+    folder. Audio files only (`.m4a .mp3 .opus .flac .ogg .wav …`);
+    thumbnails, `.json`/`.nfo` sidecars and hidden folders are skipped.
+  - **Pinchflat server.** Talks to the Pinchflat-NGX API directly, with no share
+    needed. It uses `GET /api/sources` and `GET /api/media?source_id=N` (needs
+    Pinchflat's Basic Auth login, i.e. `BASIC_AUTH_USERNAME`/`BASIC_AUTH_PASSWORD`),
+    then downloads each song from `/media/<uuid>/stream`.
+    *Limit:* the API returns at most the newest **500** songs and has no
+    paging. Past that, removals are switched off automatically, so nothing is
+    wrongly deleted. Use the folder source for bigger playlists.
+- **On the HiBy.** Songs go into their own folder (default `YouTube Music/`).
+  A manifest (`YouTube Music/.hiby-sync-manifest.json`) records which files the
+  app put there. **Only files in the manifest are ever deleted.** Music copied
+  onto the card any other way is never touched.
+- **Playlist.** `playlist_data/<name>.m3u` is rewritten on every sync. HiBy
+  players read playlists from `playlist_data/`. Paths are relative
+  (`../YouTube Music/song.m4a`) by default. HiBy owners report mixed results,
+  so if the playlist shows up empty, switch Settings → *Song paths in the
+  playlist* to *From the card root*.
+- **Device recognition.** During setup a small marker file
+  (`.hiby-sync-device.json`) is written to the card root. The app then finds
+  the HiBy whatever drive letter or mount point it gets.
+
+### Safety rules
+
+| Situation | What happens |
+|---|---|
+| Song removed from the playlist | Listed under *"Songs that will be removed"*. She picks **Remove** or **Keep them**. |
+| Share not mounted / server unreachable | Sync stops with *"Can't reach the music library"*. Nothing changes. |
+| Source folder suddenly **empty** | Removals are blocked: an unmounted share must never wipe the device. |
+| Pinchflat listing capped at 500 | Removals are blocked. |
+| A file with the same name already on the card | If it's the same size it's adopted. Otherwise the new song gets `Name (2).m4a`. Existing files are never overwritten. |
+| Unplugged mid-sync | Each song is copied to a temp file, verified, flushed and renamed. The manifest is saved after every song, so the next sync picks up where it stopped. |
+| Not enough space | Checked before copying anything. |
+| Filenames with `: ? " * < > \|` etc. | Replaced with `_` (FAT32/exFAT safe). Long names are shortened. |
+
+## Setup (once, by a grown-up)
+
+1. On the HiBy, set USB mode to **USB storage / Mass Storage** and plug it in.
+2. Open **Music Sync** → ⚙ **Settings**:
+   - **Where the music comes from:** pick the folder Pinchflat saves the
+     playlist into, *or* switch to **Pinchflat server**, enter the address
+     (e.g. `http://nas.local:8945`) and login, press **Connect** and choose the
+     playlist.
+   - **The HiBy:** press **Use this one** next to the HiBy's drive and give it a
+     name ("Sam's HiBy").
+   - **On the HiBy:** folder name, playlist name and order.
+3. **Save.**
+
+Settings are stored in `%AppData%\hiby-sync\config.json` (Windows) or
+`~/.config/hiby-sync/config.json` (Linux). The file is owner-only (0600) because it
+can hold the Pinchflat password in plain text.
+
+### Pinchflat side
+
+Create a Pinchflat **source** for her YouTube Music playlist with an
+audio-only media profile. For the folder source, point that profile's output
+at the folder her computer can reach.
+
+This app mirrors whatever is in that folder (or in the Pinchflat source).
+Pinchflat doesn't necessarily delete a song's file when it's taken off the
+YouTube playlist. Pinchflat-NGX has a per-source "check removed" action. If
+removed songs linger, check how your Pinchflat handles them (or delete them in
+Pinchflat), and the next sync will offer to remove them from the HiBy.
+
+## Building
+
+Everything builds from Linux; the Windows `.exe` is cross-compiled (no CGO).
+
+```sh
+nix develop                      # Go, Wails, GTK, WebKitGTK 4.1
+
+# Linux GUI
+wails build -tags webkit2_41 -ldflags "-X main.version=0.1.0"
+# Windows GUI (cross-compiled)
+wails build -platform windows/amd64 -ldflags "-X main.version=0.1.0" -o hiby-sync.exe
+# Windows installer (optional, needs nsis from the dev shell)
+wails build -platform windows/amd64 -nsis
+
+# CLI (same settings file as the GUI)
+go build -o build/bin/hiby-sync-cli ./cmd/hiby-sync-cli
+GOOS=windows go build -o build/bin/hiby-sync-cli.exe ./cmd/hiby-sync-cli
+```
+
+Output goes to `build/bin/`. The Windows build needs the WebView2 runtime,
+which ships with Windows 10/11.
+
+Without Nix: install Go 1.25+, the Wails CLI v2.10+, and on Linux
+`libgtk-3-dev` and `libwebkit2gtk-4.1-dev`.
+
+### Starting automatically
+
+- **Windows:** put a shortcut to `hiby-sync.exe` in `shell:startup`, or just
+  pin it to the taskbar.
+- **Linux:** copy a `.desktop` file for `hiby-sync` into `~/.config/autostart/`.
+
+The app only allows one copy of itself to run; opening it again brings the
+existing window to the front.
+
+## Command line
+
+```sh
+hiby-sync-cli devices                 # list drives that could be the HiBy
+hiby-sync-cli setup /run/media/$USER/HIBY "Sam's HiBy"
+hiby-sync-cli config                  # show settings and what's left to set up
+hiby-sync-cli sources                 # list Pinchflat sources (IDs for pinchflat_source_id)
+hiby-sync-cli sync -dry-run           # show what would change
+hiby-sync-cli sync                    # sync; asks before removing songs
+hiby-sync-cli sync -yes | -keep       # remove without asking | never remove
+hiby-sync-cli -config other.json …    # use a different settings file
+```
+
+## Development
+
+```sh
+go test -race ./internal/...          # unit + integration tests
+./scripts/ui-preview.sh               # UI on http://localhost:8765 with a fake backend
+#   scenarios: ?unplugged ?fresh ?nochanges ?blocked ?fail ?nospace ?noremove
+```
+
+Layout:
+
+| Path | What |
+|---|---|
+| `internal/source` | Folder and Pinchflat-NGX sources |
+| `internal/syncer` | Planning (diff against the on-device manifest), executing, playlist, filename sanitising |
+| `internal/device` | Finding removable volumes (Linux mountinfo/sysfs, Windows drive letters) and the device marker |
+| `internal/config` | Settings file |
+| `internal/app` | Service shared by GUI and CLI (preview → approve → sync) |
+| `gui.go`, `main.go`, `frontend/dist` | Wails desktop app (plain HTML/CSS/JS, no npm build) |
+| `cmd/hiby-sync-cli` | Command-line interface |
+
+## Known limitations
+
+- Not yet tested on a physical HiBy R1. The sync is tested against a real
+  FAT32 volume. The playlist path style is the main thing to confirm on the device.
+- The app doesn't eject the device. Files are flushed (`fsync`) before it says
+  "safe to unplug". On Linux, unmounting first is still the cautious option.
+- Pinchflat API source: newest 500 songs only (see above). OIDC/SSO logins
+  are not accepted by Pinchflat's API; Basic Auth is required if any login is
+  configured.
