@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "hiby-sync",
+  "outputfilename": "hiby-sync",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "wailsjsdir": "",
+  "info": {
+    "companyName": "hiby-sync",
+    "productName": "Music Sync",
+    "productVersion": "0.1.0",
+    "comments": "Syncs a Pinchflat playlist to a HiBy music player"
+  }
+}
