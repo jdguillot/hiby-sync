@@ -1,0 +1,5 @@
+build/bin/
+frontend/wailsjs/
+result
+*.exe
+/hiby-sync-cli
