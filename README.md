@@ -83,36 +83,77 @@ YouTube playlist. Pinchflat-NGX has a per-source "check removed" action. If
 removed songs linger, check how your Pinchflat handles them (or delete them in
 Pinchflat), and the next sync will offer to remove them from the HiBy.
 
-## Building
+## Building, testing and installing
 
 Everything builds from Linux; the Windows `.exe` is cross-compiled (no CGO).
 
+### Test
+
 ```sh
-nix develop                      # Go, Wails, GTK, WebKitGTK 4.1
-
-# Linux GUI
-wails build -tags webkit2_41 -ldflags "-X main.version=0.1.0"
-# Windows GUI (cross-compiled)
-wails build -platform windows/amd64 -ldflags "-X main.version=0.1.0" -o hiby-sync.exe
-# Windows installer (optional, needs nsis from the dev shell)
-wails build -platform windows/amd64 -nsis
-
-# CLI (same settings file as the GUI)
-go build -o build/bin/hiby-sync-cli ./cmd/hiby-sync-cli
-GOOS=windows go build -o build/bin/hiby-sync-cli.exe ./cmd/hiby-sync-cli
+nix develop                          # Go, Wails, GTK, WebKitGTK 4.1, NSIS
+go test -race ./internal/...         # unit + integration tests
+./scripts/ui-preview.sh              # click through the UI with a fake backend
 ```
 
-Output goes to `build/bin/`. The Windows build needs the WebView2 runtime,
-which ships with Windows 10/11.
+To test a real sync without the HiBy, make a FAT32 image and attach it the way a
+USB drive would appear (udisks mounts it under `/run/media/$USER/`):
 
-Without Nix: install Go 1.25+, the Wails CLI v2.10+, and on Linux
-`libgtk-3-dev` and `libwebkit2gtk-4.1-dev`.
+```sh
+truncate -s 256M /tmp/sd.img
+nix shell nixpkgs#dosfstools -c mkfs.vfat -F 32 -n HIBYTEST /tmp/sd.img
+udisksctl loop-setup -f /tmp/sd.img       # auto-mounts it
+# ...run the app, set the drive up, sync...
+udisksctl unmount -b /dev/loopN && udisksctl loop-delete -b /dev/loopN
+```
+
+Use `HIBY_SYNC_CONFIG=/tmp/test-config.json` (or `hiby-sync-cli -config …`) to
+keep test settings apart from the real ones.
+
+### Linux (NixOS / Nix)
+
+```sh
+nix build                  # -> result/bin/hiby-sync, result/bin/hiby-sync-cli
+./result/bin/hiby-sync     # try it
+nix profile install .      # install for your user (adds "Music Sync" to the app menu)
+```
+
+Or in a NixOS/home-manager config, add this repo as a flake input and include
+`inputs.hiby-sync.packages.${pkgs.system}.default` in
+`environment.systemPackages` / `home.packages`.
+
+Don't copy a binary from `wails build` elsewhere on NixOS: it links straight into
+`/nix/store` paths that garbage collection can remove.
+
+### Linux (other distros)
+
+Install Go 1.25+, the Wails CLI v2.10+, `libgtk-3-dev` and
+`libwebkit2gtk-4.1-dev`, then on that machine:
+
+```sh
+wails build -tags webkit2_41 -ldflags "-X main.version=0.1.0"
+install -Dm755 build/bin/hiby-sync ~/.local/bin/hiby-sync
+```
+
+### Windows
+
+```sh
+# from the Nix dev shell on Linux:
+wails build -platform windows/amd64 -nsis -ldflags "-X main.version=0.1.0" -o hiby-sync.exe
+GOOS=windows go build -o build/bin/hiby-sync-cli.exe ./cmd/hiby-sync-cli   # optional CLI
+```
+
+This produces `build/bin/hiby-sync-amd64-installer.exe` (Start menu entry,
+desktop shortcut and uninstaller) and the standalone `build/bin/hiby-sync.exe`
+(no install needed: copy it anywhere and run it). Windows 10/11 already
+include the WebView2 runtime it needs; the installer fetches it if missing.
+The `.exe` isn't code-signed, so SmartScreen will warn on first run: choose
+*More info → Run anyway*.
 
 ### Starting automatically
 
-- **Windows:** put a shortcut to `hiby-sync.exe` in `shell:startup`, or just
-  pin it to the taskbar.
-- **Linux:** copy a `.desktop` file for `hiby-sync` into `~/.config/autostart/`.
+- **Windows:** put a shortcut to Music Sync in `shell:startup`, or just pin
+  it to the taskbar.
+- **Linux:** `cp ~/.nix-profile/share/applications/hiby-sync.desktop ~/.config/autostart/`
 
 The app only allows one copy of itself to run; opening it again brings the
 existing window to the front.
@@ -132,11 +173,8 @@ hiby-sync-cli -config other.json …    # use a different settings file
 
 ## Development
 
-```sh
-go test -race ./internal/...          # unit + integration tests
-./scripts/ui-preview.sh               # UI on http://localhost:8765 with a fake backend
-#   scenarios: ?unplugged ?fresh ?nochanges ?blocked ?fail ?nospace ?noremove
-```
+`./scripts/ui-preview.sh` serves the UI on http://localhost:8765 with a fake
+backend. Scenarios: `?unplugged ?fresh ?nochanges ?blocked ?fail ?nospace ?noremove`.
 
 Layout:
 
