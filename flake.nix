@@ -17,7 +17,7 @@
           pname = "hiby-sync";
           inherit version;
           src = self;
-          vendorHash = "sha256-HmHskiLfYQwVm7HTWWb829CTd9LAj/fjTV+aEd5HyKY=";
+          vendorHash = "sha256-jEjxwhdU0XM1OMYrQK+8FAtcOqIp93TnuQJiPZWqDbA=";
           subPackages = [ "." "cmd/hiby-sync-cli" ];
           tags = [ "desktop" "production" "webkit2_41" ];
           ldflags = [ "-s" "-w" "-X main.version=${version}" ];
