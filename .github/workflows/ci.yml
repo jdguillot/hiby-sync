@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; exit 1; fi
+      - name: go vet (core + CLI)
+        run: go vet ./internal/... ./cmd/...
+      - name: go test (race)
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./internal/...
+      - name: go test
+        if: runner.os != 'Linux'
+        run: go test -count=1 ./internal/...
+      - name: Build CLI
+        run: go build ./cmd/hiby-sync-cli
+
+  gui:
+    name: GUI build + govulncheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Install GTK/WebKit headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+      - name: Vet + build Linux GUI
+        run: |
+          go vet -tags desktop,production,webkit2_41 .
+          go build -tags desktop,production,webkit2_41 -o /dev/null .
+      - name: Cross-build Windows GUI
+        run: GOOS=windows GOARCH=amd64 go build -tags desktop,production -o /dev/null .
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          GOFLAGS=-tags=desktop,production,webkit2_41 govulncheck ./...
+
+  nix:
+    name: Nix build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: nix build
+        shell: bash # -eo pipefail, so the tee below doesn't hide a failure
+        run: |
+          if ! nix build -L --no-link 2>&1 | tee build.log; then
+            if grep -q "hash mismatch" build.log; then
+              echo "::error file=flake.nix::Go dependencies changed: update vendorHash in flake.nix to the 'got:' hash above."
+            fi
+            exit 1
+          fi
