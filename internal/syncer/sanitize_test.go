@@ -41,7 +41,7 @@ func TestSanitizeRelPathCannotEscape(t *testing.T) {
 		`a\b\c.mp3`:        "a/b/c.mp3",
 		"/abs/./x.mp3":     "abs/x.mp3",
 		"..":               "_",
-		"Music/Sam":      "Music/Sam",
+		"Music/Sam":        "Music/Sam",
 	}
 	for in, want := range tests {
 		if got := SanitizeRelPath(in); got != want {
