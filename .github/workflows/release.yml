@@ -1,0 +1,135 @@
+name: Release
+
+# Push a tag like v0.2.0 to build and publish a release.
+# Run manually (Actions -> Release -> Run workflow) to build without publishing;
+# the files are then attached to the workflow run as an artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false # never reuse caches when building release files
+      - run: go test -race -count=1 ./internal/...
+
+  build:
+    name: Build
+    needs: test
+    # 22.04's older glibc lets the Linux GUI run on more distros.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false # never reuse caches when building release files
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis
+          # Use the Wails CLI matching the library version in go.mod.
+          go install "github.com/wailsapp/wails/v2/cmd/wails@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+
+      - name: Build
+        env:
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          out=dist; mkdir -p "$out"
+          ldflags="-s -w -X main.version=$V"
+
+          # Windows GUI + NSIS installer (cross-compiled, no CGO).
+          wails build -clean -platform windows/amd64 -nsis -trimpath -ldflags "$ldflags" -o hiby-sync.exe
+          cp build/bin/hiby-sync.exe                 "$out/hiby-sync-$V-windows-amd64.exe"
+          cp build/bin/hiby-sync-amd64-installer.exe "$out/hiby-sync-$V-windows-amd64-installer.exe"
+
+          # Linux GUI, packaged with a desktop entry and icon.
+          wails build -clean -platform linux/amd64 -tags webkit2_41 -trimpath -ldflags "$ldflags"
+          pkg="hiby-sync-$V-linux-amd64"
+          mkdir -p "$pkg"
+          cp build/bin/hiby-sync "$pkg/"
+          cp build/appicon.png "$pkg/hiby-sync.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Music Sync' \
+            'Comment=Copy your playlist to your HiBy' 'Exec=hiby-sync' 'Icon=hiby-sync' \
+            'Categories=AudioVideo;Audio;' > "$pkg/hiby-sync.desktop"
+          cp README.md "$pkg/"
+          tar -czf "$out/$pkg.tar.gz" "$pkg"
+
+          # Static CLIs.
+          for target in windows/amd64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}; ext=""; [[ $os == windows ]] && ext=.exe
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" \
+              -o "$out/hiby-sync-cli-$V-$os-$arch$ext" ./cmd/hiby-sync-cli
+          done
+
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign build provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "Music Sync $TAG" \
+              --notes "$(cat .github/release-notes.md)" --generate-notes
+          fi
