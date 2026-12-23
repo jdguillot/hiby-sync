@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # Go modules. Note: an update changes go.sum, so the vendorHash in
+  # flake.nix must be updated too; the CI "Nix build" job prints the new hash.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+
+  # GitHub Actions (pinned to commit SHAs in the workflows).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
