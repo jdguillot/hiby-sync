@@ -10,7 +10,7 @@
   "info": {
     "companyName": "hiby-sync",
     "productName": "Music Sync",
-    "productVersion": "0.1.0",
+    "productVersion": "0.1.1",
     "comments": "Syncs a Pinchflat playlist to a HiBy music player"
   }
 }

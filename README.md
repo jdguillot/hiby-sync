@@ -134,7 +134,7 @@ Install Go 1.25+, the Wails CLI v2.10+, `libgtk-3-dev` and
 `libwebkit2gtk-4.1-dev`, then on that machine:
 
 ```sh
-wails build -tags webkit2_41 -ldflags "-X main.version=0.1.0"
+wails build -tags webkit2_41 -ldflags "-X main.version=0.1.1"
 install -Dm755 build/bin/hiby-sync ~/.local/bin/hiby-sync
 ```
 
@@ -142,7 +142,7 @@ install -Dm755 build/bin/hiby-sync ~/.local/bin/hiby-sync
 
 ```sh
 # from the Nix dev shell on Linux:
-wails build -platform windows/amd64 -nsis -ldflags "-X main.version=0.1.0" -o hiby-sync.exe
+wails build -platform windows/amd64 -nsis -ldflags "-X main.version=0.1.1" -o hiby-sync.exe
 GOOS=windows go build -o build/bin/hiby-sync-cli.exe ./cmd/hiby-sync-cli   # optional CLI
 ```
 
