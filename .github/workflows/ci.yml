@@ -83,8 +83,8 @@ jobs:
         shell: bash # -eo pipefail, so the tee below doesn't hide a failure
         run: |
           if ! nix build -L --no-link 2>&1 | tee build.log; then
-            if grep -q "hash mismatch" build.log; then
-              echo "::error file=flake.nix::Go dependencies changed: update vendorHash in flake.nix to the 'got:' hash above."
+            if grep -qE "hash mismatch|inconsistent vendoring|vendor/modules.txt" build.log; then
+              echo "::error file=flake.nix::Go dependencies changed: update vendorHash in flake.nix (the 'got:' hash above; if none is shown, set it to lib.fakeHash and rebuild to get it)."
             fi
             exit 1
           fi
