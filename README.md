@@ -1,5 +1,9 @@
 # Music Sync (hiby-sync)
 
+[![CI](https://github.com/jdguillot/hiby-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/jdguillot/hiby-sync/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/jdguillot/hiby-sync/actions/workflows/codeql.yml/badge.svg)](https://github.com/jdguillot/hiby-sync/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/jdguillot/hiby-sync)](https://github.com/jdguillot/hiby-sync/releases/latest)
+
 A small desktop app for Windows and Linux that copies a YouTube Music
 playlist, downloaded by [Pinchflat-NGX](https://github.com/TheBadFella/Pinchflat-NGX),
 onto a **HiBy R1** (or any music player that shows up as a USB drive).
@@ -172,6 +176,37 @@ hiby-sync-cli -config other.json …    # use a different settings file
 ```
 
 ## Development
+
+### CI and releases
+
+- **CI** (`.github/workflows/ci.yml`) runs on every push and pull request:
+  - gofmt and `go vet`
+  - tests on Linux (with the race detector) and on Windows
+  - Linux GUI build and Windows cross-build
+  - `govulncheck`
+  - `nix build`
+- **CodeQL** scans the Go code, the JavaScript and the workflows on every push and pull request, and weekly.
+- **Dependabot** opens weekly pull requests for Go modules and GitHub Actions.
+  Actions are pinned to commit SHAs, and Dependabot updates the pins.
+  A Go module update also changes `vendorHash` in `flake.nix`. If the CI *Nix build*
+  job fails on one of these, it prints the new hash; paste it into `flake.nix`.
+- **Releases** (`.github/workflows/release.yml`): bump the version in
+  `flake.nix` and `wails.json`, then push a tag:
+
+  ```sh
+  git tag -s v0.2.0 -m "v0.2.0" && git push origin v0.2.0
+  ```
+
+  The workflow:
+  1. tests;
+  2. builds the Windows installer and portable `.exe`, the Linux GUI tarball
+     (on Ubuntu 22.04 for wide glibc compatibility) and the static CLIs;
+  3. signs build provenance;
+  4. publishes the release. The notes are `.github/release-notes.md` followed
+     by GitHub's generated changelog.
+
+  To check the build without publishing, run the workflow manually from the
+  Actions tab. The files are then attached to that run as an artifact.
 
 `./scripts/ui-preview.sh` serves the UI on http://localhost:8765 with a fake
 backend. Scenarios: `?unplugged ?fresh ?nochanges ?blocked ?fail ?nospace ?noremove`.
